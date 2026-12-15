@@ -83,3 +83,14 @@ describe('프레임 연결부 작업 (ADR 0043)', () => {
     expect(s[1][1][0]).toBeCloseTo(0.49 - 2 * w); // 다리를 따라
   });
 });
+
+describe('서버가 구역을 골라 보낸 코너 제안(구역 순찰)', () => {
+  it('구조물은 시계방향 90도로 선 그대로다', () => {
+    const p = { task_id: 't1', joint: { id: 'A', candidates: ['A', 'B', 'C'], at: 'bottom' }, corners: ['A', 'B', 'C'].map((id) => ({ id, found: true, ready: true })) };
+    const w = jointWork(p as never, { task_id: 't1', state: 'proposed' } as never, 0, undefined, 'B');
+    expect(w?.by).toBe('operator');
+    expect(w?.id).toBe('B');
+    const d = jointDemoFor('ship-block', 'spider-1')!;
+    expect(standPose(d, w!.by).yaw).toBeCloseTo(-Math.PI / 2);
+  });
+});

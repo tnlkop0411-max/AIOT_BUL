@@ -81,7 +81,8 @@ export function jointWork(
   const strokes = phase === 'done' ? windows.map(() => 1) : phase === 'proposed' ? windows.map(() => 0) : strokeProgress(progress, windows);
   const seam = strokes.reduce((s, x) => s + x, 0) / Math.max(1, strokes.length);
   const j = proposal.joint;
-  if (j) return { id: j.id, at: j.at ?? 'top', candidates: j.candidates, reason: j.reason ?? null, phase, strokes, seam, by: 'ai' };
+  // 코너 제안(실물 A·B·C)이면 서버가 구역을 골라 보내도(구역 순찰) 코너 작업이다: 구조물은 돌려 세운 그대로, 고르는 것은 사람
+  if (j && !proposal.corners?.length) return { id: j.id, at: j.at ?? 'top', candidates: j.candidates, reason: j.reason ?? null, phase, strokes, seam, by: 'ai' };
   const cs = proposal.corners;
   if (!cs?.length) return null;
   const candidates = cs.filter((c) => c.ready).map((c) => c.id);

@@ -42,6 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import arm_preview as AP  # noqa: E402  같은 폴더: 인식·그리기·자세 이동
 import arm_scan as SC  # noqa: E402  같은 폴더: 작업 전 둘러보기(ADR 0019)
+from frame_cast import FrameCast  # noqa: E402
 import laser as LZ  # noqa: E402  같은 폴더: 레이저 스위치(둘러보기 때 끄고 용접 때 켠다)
 import sts  # noqa: E402  같은 폴더: 우리 서보 드라이버(STS3215)
 import scan_record as SR  # noqa: E402  같은 폴더: 둘러보기 연속 녹화(영상 모두 + 관절 기록)
@@ -54,6 +55,8 @@ DARK_MEAN = 4.0  # 평균 밝기가 이보다 낮으면(0~255) 빛이 안 들어
 PLAN_LOST_S = 5.0  # 보낸 경로(선)가 이만큼 안 보이면 거둔다
 STABLE_S = 1.0  # 같은 선이 이만큼 이어져야 경로를 고정한다
 FRAME_EVERY_S = 0.2
+CAST_EVERY_S = 0.125  # 화면(arm/frame)은 초당 8장까지 따로 내보낸다(frame_cast.py)
+CAST_QUALITY = 60  # 장이 늘어도 무선에 싣는 양은 비슷하게
 CAMERA_STALL_S = 6.0  # 새 영상이 이만큼 안 오면 카메라가 멈춘 것으로 본다
 SERVO_HEALTH_S = 15.0
 REST_FILE = os.path.join(os.path.expanduser("~"), "data", "robot", "rest_q.json")  # 마지막 둘러보기의 시작(쉬는) 자세  # 쉬는 동안 이만큼마다 쥐고 있는 서보 연결에 PING(답이 없으면 뒤에서 다시 잡는다)
@@ -183,6 +186,7 @@ JOINTS_EVERY_S = 0.1
 class Bridge:
     def __init__(self, args):
         self.a = args
+        self.cast, self.overlay, self.cam_obj = None, None, None
         self.code = os.path.abspath(os.path.expanduser(args.code))
         os.chdir(self.code)
         sys.path.insert(0, self.code)
@@ -337,6 +341,14 @@ class Bridge:
             return
         read, close = cam
         last_frame, prev_path, t_path, t_check, vis = 0.0, None, 0.0, 0.0, None
+        cast = self.start_cast()
+        if cast is not None:
+            cam_close = close
+
+            def close():  # 내보내기를 먼저 멈추고 장치를 놓는다
+                cast.stop()
+                cam_close()
+
         t_got, got_any = time.time(), False  # 마지막으로 새 영상을 받은 때, 이번에 한 장이라도 받았나
         try:
             while not STOP:
@@ -385,8 +397,9 @@ class Bridge:
                         p = np.array(self.plan["path_px"], np.int32).reshape(-1, 1, 2)
                         cv2.polylines(vis, [p], False, (255, 255, 255), 2, cv2.LINE_AA)
                     ok, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                    if ok:
+                    if ok and not (cast and cast.alive):
                         self.m.frame(jpg.tobytes())
+                    self.overlay = det
                 if self.plan and t - self.plan.get("_sent", 0) >= 2.0:
                     self.plan["_sent"] = t
                     self.m.send("plan", {k: v for k, v in self.plan.items() if not k.startswith("_")}, qos=1)
@@ -514,7 +527,7 @@ class Bridge:
             small = frame.copy()
             cv2.putText(small, "SCAN %s %d/%d" % (body["ring"], body["seq"] + 1, body["total"]), (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 0), 2, cv2.LINE_AA)
             ok, jpg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
-            if ok:
+            if ok and not (self.cast and self.cast.alive):
                 self.m.frame(jpg.tobytes())
             self.joints = {"so101_%d" % (i + 1): v for i, v in enumerate(body["joints_deg"].values())}
 
@@ -949,8 +962,38 @@ class Bridge:
         if ok:
             self.m.c.publish(self.m.base + "snapshot", jpg.tobytes(), qos=1)
 
+    def start_cast(self):
+        """화면 내보내기를 따로 돌린다. 시험 영상(--video)처럼 카메라가 하나뿐인 읽기면 하지 않는다"""
+        import cv2
+
+        cam, self.cast, self.overlay = getattr(self, "cam_obj", None), None, None
+        if cam is None:
+            return None
+        seq = {"n": None}
+
+        def newest():
+            try:
+                seq["n"], f = cam.read(newer_than=seq["n"], timeout=0.5)
+            except TimeoutError:
+                return None
+            return f
+
+        def encode(f):
+            det = self.overlay if self.phase in ("searching", "waiting") else None  # 팔이 움직이는 동안의 선 표시는 옛것이다
+            vis = AP.draw(f, det, 1.0 / CAST_EVERY_S) if det else f
+            plan = self.plan  # 다른 줄기가 거둘 수 있다: 한 번만 읽는다
+            if plan and det:
+                import numpy as np
+
+                cv2.polylines(vis, [np.array(plan["path_px"], np.int32).reshape(-1, 1, 2)], False, (255, 255, 255), 2, cv2.LINE_AA)
+            ok, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, CAST_QUALITY])
+            return jpg.tobytes() if ok else None
+
+        self.cast = FrameCast(newest, encode, self.m.frame, paused=lambda: self.phase == "running", period=CAST_EVERY_S, log=log).start()
+        return self.cast
+
     def open_camera(self):
-        self.cam_cap = None
+        self.cam_cap = self.cam_obj = None
         if self.a.video:
             import cv2
 
@@ -981,10 +1024,10 @@ class Bridge:
         except Exception as e:  # noqa: BLE001
             log("카메라:", e)
             return None
-        self.cam_cap = cam.cap
+        self.cam_cap, self.cam_obj = cam.cap, cam
 
         def close():
-            self.cam_cap = None
+            self.cam_cap = self.cam_obj = None
             self.cam_latest = None
             cam.running = False  # 읽기 스레드가 멈춘 뒤에 장치를 놓는다(읽는 중에 놓으면 OpenCV가 죽을 수 있다)
             time.sleep(0.15)

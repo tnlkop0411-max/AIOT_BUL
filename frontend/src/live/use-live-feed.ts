@@ -269,7 +269,6 @@ export function useLiveFeed({ liveMap = true }: { liveMap?: boolean } = {}) {
           base + "world/look",
           base + "world/target",
           base + "world/corners",
-          base + "arm/frame",
           base + "arm/status",
           base + "arm/joints",
           base + "alarm",
@@ -284,8 +283,26 @@ export function useLiveFeed({ liveMap = true }: { liveMap?: boolean } = {}) {
     c.on("message", (topic, buf) =>
       handle(topic.slice(base.length), buf as Uint8Array, Date.now()),
     );
+    // 카메라 영상은 따로 붙는다: 같은 연결이면 큰 3D 지도(수 MB)가 다 올 때까지 영상이 뒤에서 기다린다.
+    // 안 보이는 탭은 받지 않는다: 탭마다 받으면 로봇의 무선이 밀려 보고 있는 화면까지 늦어진다
+    const cam = mqtt.connect(brokerUrl, {
+      clientId: `live-cam-${Math.random().toString(16).slice(2, 10)}`,
+      reconnectPeriod: 1000,
+      connectTimeout: 5000,
+    });
+    const camTopic = base + "arm/frame";
+    const camSync = () => {
+      if (!cam.connected) return;
+      if (document.hidden) cam.unsubscribe(camTopic);
+      else cam.subscribe(camTopic, { qos: 0 });
+    };
+    cam.on("connect", camSync);
+    cam.on("message", (_t, buf) => handle("arm/frame", buf as Uint8Array, Date.now()));
+    document.addEventListener("visibilitychange", camSync);
     return () => {
       client.current = null;
+      document.removeEventListener("visibilitychange", camSync);
+      cam.end(true);
       c.end(true);
       if (lastUrl.current) URL.revokeObjectURL(lastUrl.current);
       if (frameRaf.current != null) cancelAnimationFrame(frameRaf.current);
