@@ -160,7 +160,9 @@ export function prescanPlugin(repoRoot: string): Plugin {
     if (req.method !== 'POST') return json(res, 405, { error: 'POST만 받는다' });
     const name = url.searchParams.get('name') ?? '';
     if (path === '/stop') {
-      run?.proc?.kill('SIGTERM');
+      // 윈도우는 bash만 죽고 그 아래(ffmpeg·자세 계산)가 남는다: 딸린 것까지 멈춘다
+      if (process.platform === 'win32' && run?.proc?.pid) spawn('taskkill', ['/PID', String(run.proc.pid), '/T', '/F']);
+      else run?.proc?.kill('SIGTERM');
       return json(res, 200, { ok: true });
     }
     if (!NAME.test(name)) return json(res, 400, { error: '이름은 영문·숫자·-·_ 40자 안' });

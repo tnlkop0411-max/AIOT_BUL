@@ -37,6 +37,16 @@ export const safeName = (file: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'site';
 
+/** 만들기 단추가 왜 잠겼나(눌러지면 null). 잠긴 까닭을 늘 화면에 적는다 */
+export function whyLocked(s: { loaded: boolean; running: boolean; sending: boolean; missing: number; file: boolean; name: string }): string | null {
+  if (!s.loaded) return '만들 준비가 됐는지 확인하는 중';
+  if (s.missing > 0) return '이 컴퓨터에 모자란 것이 있다(아래)';
+  if (s.running) return '이미 만드는 중이다. 끝나면 다시 누를 수 있다';
+  if (s.sending) return null;
+  if (!s.file) return '먼저 폰으로 찍은 영상(mov · mp4)을 고른다';
+  return NAME.test(s.name) ? null : '이름을 영문·숫자로 적는다(40자 안)';
+}
+
 export function Prescan() {
   const [st, setSt] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +118,7 @@ export function Prescan() {
   const run = st?.run ?? null;
   const busy = !!run?.running || sending;
   const missing = st?.missing ?? [];
+  const locked = whyLocked({ loaded: !!st, running: !!run?.running, sending, missing: missing.length, file: !!file, name });
   const mins = run ? Math.round(((run.ended ?? Date.now()) - run.started) / 60000) : 0;
   return (
     <div className="ps" data-testid="admin-prescan">
@@ -166,7 +177,11 @@ export function Prescan() {
             갖춰진 컴퓨터에서 만든 결과 파일이 있으면 아래 3번에서 바로 가져올 수 있다.
           </div>
         )}
-        {file && !NAME.test(name) && <p className="ps-warn">이름은 영문·숫자·-·_ 만(40자 안)</p>}
+        {locked && missing.length === 0 && (
+          <p className="ps-help" data-testid="prescan-locked">
+            {locked}
+          </p>
+        )}
         {error && (
           <p className="ps-warn" data-testid="prescan-error">
             {error}
