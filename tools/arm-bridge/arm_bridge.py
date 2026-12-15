@@ -55,7 +55,7 @@ DARK_MEAN = 4.0  # 평균 밝기가 이보다 낮으면(0~255) 빛이 안 들어
 PLAN_LOST_S = 5.0  # 보낸 경로(선)가 이만큼 안 보이면 거둔다
 STABLE_S = 1.0  # 같은 선이 이만큼 이어져야 경로를 고정한다
 FRAME_EVERY_S = 0.2
-CAST_EVERY_S = 0.125  # 화면(arm/frame)은 초당 8장까지 따로 내보낸다(frame_cast.py)
+CAST_EVERY_S = 0.125  # 화면(arm/cam)은 초당 8장까지 따로 내보낸다(frame_cast.py)
 CAST_QUALITY = 60  # 장이 늘어도 무선에 싣는 양은 비슷하게
 CAMERA_STALL_S = 6.0  # 새 영상이 이만큼 안 오면 카메라가 멈춘 것으로 본다
 SERVO_HEALTH_S = 15.0
@@ -146,8 +146,17 @@ class Mqtt:
         payload = dict(v=1, ts=now_ms(), **body)
         self.c.publish(self.base + name, json.dumps(payload, ensure_ascii=False), qos=qos)
 
+    cam_busy = staticmethod(lambda: False)  # 화면용 영상(arm/cam)이 따로 나가고 있나(Bridge.start_cast가 바꾼다)
+
     def frame(self, jpg):
+        """arm/frame: Spark의 실시간 인식도 받는다. 장을 늘리면 Spark가 지도를 그만큼 더 만들어 무선이 막힌다(2026-12-15: 초당 8장 → 지도 2MB/s, 화면이 6초 끊김)"""
         self.c.publish(self.base + "frame", jpg, qos=0)
+        if not self.cam_busy():
+            self.cam(jpg)
+
+    def cam(self, jpg):
+        """arm/cam: 사람이 보는 화면만 받는다. 선 인식·팔 동작과 따로 초당 8장까지"""
+        self.c.publish(self.base + "cam", jpg, qos=0)
 
     def close(self):
         self.c.loop_stop()
@@ -397,7 +406,7 @@ class Bridge:
                         p = np.array(self.plan["path_px"], np.int32).reshape(-1, 1, 2)
                         cv2.polylines(vis, [p], False, (255, 255, 255), 2, cv2.LINE_AA)
                     ok, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                    if ok and not (cast and cast.alive):
+                    if ok:
                         self.m.frame(jpg.tobytes())
                     self.overlay = det
                 if self.plan and t - self.plan.get("_sent", 0) >= 2.0:
@@ -527,7 +536,7 @@ class Bridge:
             small = frame.copy()
             cv2.putText(small, "SCAN %s %d/%d" % (body["ring"], body["seq"] + 1, body["total"]), (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 0), 2, cv2.LINE_AA)
             ok, jpg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 75])
-            if ok and not (self.cast and self.cast.alive):
+            if ok:
                 self.m.frame(jpg.tobytes())
             self.joints = {"so101_%d" % (i + 1): v for i, v in enumerate(body["joints_deg"].values())}
 
@@ -989,7 +998,8 @@ class Bridge:
             ok, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, CAST_QUALITY])
             return jpg.tobytes() if ok else None
 
-        self.cast = FrameCast(newest, encode, self.m.frame, paused=lambda: self.phase == "running", period=CAST_EVERY_S, log=log).start()
+        self.m.cam_busy = lambda: self.cast is not None and self.cast.alive and self.phase != "running"
+        self.cast = FrameCast(newest, encode, self.m.cam, paused=lambda: self.phase == "running", period=CAST_EVERY_S, log=log).start()
         return self.cast
 
     def open_camera(self):

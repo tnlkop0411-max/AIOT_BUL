@@ -290,18 +290,44 @@ export function useLiveFeed({ liveMap = true }: { liveMap?: boolean } = {}) {
       reconnectPeriod: 1000,
       connectTimeout: 5000,
     });
-    const camTopic = base + "arm/frame";
+    // 화면용 영상 arm/cam(초당 8장, 팔이 움직일 때도)이 오면 그것만 받고, 없는 브리지면 arm/frame을 받는다
+    const fast = base + "arm/cam";
+    const slow = base + "arm/frame";
+    let fastAt = 0;
+    let slowOn = false;
     const camSync = () => {
       if (!cam.connected) return;
-      if (document.hidden) cam.unsubscribe(camTopic);
-      else cam.subscribe(camTopic, { qos: 0 });
+      const wantSlow = !document.hidden && Date.now() - fastAt > 4000;
+      if (document.hidden) cam.unsubscribe(fast);
+      if (wantSlow !== slowOn) {
+        slowOn = wantSlow;
+        if (wantSlow) cam.subscribe(slow, { qos: 0 });
+        else cam.unsubscribe(slow);
+      }
     };
-    cam.on("connect", camSync);
-    cam.on("message", (_t, buf) => handle("arm/frame", buf as Uint8Array, Date.now()));
-    document.addEventListener("visibilitychange", camSync);
+    const camShow = () => {
+      if (cam.connected && !document.hidden) cam.subscribe(fast, { qos: 0 });
+      camSync();
+    };
+    cam.on("connect", () => {
+      slowOn = false;
+      camShow();
+    });
+    const camTimer = setInterval(camSync, 1000);
+    cam.on("message", (t, buf) => {
+      const at = Date.now();
+      if (t === fast) {
+        const first = at - fastAt > 4000;
+        fastAt = at;
+        if (first) camSync();
+      } else if (at - fastAt < 4000) return; // 둘 다 오는 사이: 늦은 쪽은 버린다
+      handle("arm/frame", buf as Uint8Array, at);
+    });
+    document.addEventListener("visibilitychange", camShow);
     return () => {
       client.current = null;
-      document.removeEventListener("visibilitychange", camSync);
+      clearInterval(camTimer);
+      document.removeEventListener("visibilitychange", camShow);
       cam.end(true);
       c.end(true);
       if (lastUrl.current) URL.revokeObjectURL(lastUrl.current);
