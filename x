@@ -99,8 +99,11 @@ cmd_sim() { ./init.sh sim "$@"; }
 
 cmd_sync() {
   need SPARK_SSH
+  # 새로 만든 폴더에서도 돌게: 빈 자리를 먼저 만들고, 작업대 자리·치수(site-config)도 보낸다
+  $SSH "$SPARK_SSH" "mkdir -p $SPARK_DIR/reality $SPARK_DIR/tools/arm-bridge $SPARK_DIR/sim/arm $SPARK_DIR/tests/reality $SPARK_DIR/digital-twin/site-config"
   rsync -a --exclude __pycache__ --exclude docs reality/ "$SPARK_SSH:$SPARK_DIR/reality/"
   rsync -a --exclude __pycache__ tools/arm-bridge/ "$SPARK_SSH:$SPARK_DIR/tools/arm-bridge/"
+  rsync -a digital-twin/site-config/ "$SPARK_SSH:$SPARK_DIR/digital-twin/site-config/"
   rsync -a sim/arm/ "$SPARK_SSH:$SPARK_DIR/sim/arm/"
   rsync -a --exclude __pycache__ --exclude data tests/reality/ "$SPARK_SSH:$SPARK_DIR/tests/reality/"
   say "Spark로 보냈다(reality · tools/arm-bridge · sim/arm · tests/reality). 서비스는 다시 띄우지 않았다"
