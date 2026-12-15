@@ -9,6 +9,7 @@ MIC_SSH="${MIC_SSH:-}"; SPARK_SSH="${SPARK_SSH:-}"; BROKER="${BROKER:-}"
 SITE="${SITE:-ship-block}"; CELL="${CELL:-spider-1}"
 MIC_DIR="${MIC_DIR:-welding-hitl}"; SPARK_DIR="${SPARK_DIR:-welding-hitl}"
 SPARK_ENV="${SPARK_ENV:-\$HOME/env_depth/bin:/usr/local/cuda/bin}"
+SPARK_SCANS="${SPARK_SCANS:-$SPARK_DIR/data/scans}"  # 둘러보기가 쌓이는 곳(인식 서비스의 폴더). 다른 계정의 것이면 읽기만 한다
 TOPIC="innoworks/$SITE/$CELL"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=8"
 PY="uv run --project sim --with scipy --with pillow --with matplotlib --with opencv-python-headless python"
@@ -28,7 +29,7 @@ spark_ok() {  # Spark에 바로 닿는가(10초 안). Tailscale이 다시 인증
 
 latest_scan() {  # Spark의 가장 최근 둘러보기 폴더 이름
   need SPARK_SSH
-  $SSH "$SPARK_SSH" "cd $SPARK_DIR/data/scans && ls -td scan-* | head -1"
+  $SSH "$SPARK_SSH" "cd $SPARK_SCANS && ls -td scan-* | head -1"
 }
 
 cmd_help() {
@@ -188,7 +189,12 @@ cmd_prescan() {  # 폰으로 돌며 찍은 영상 → 사전 스캔 바탕(ADR 0
   say "4/6 우리 좌표에 맞추기"
   local map=""
   if [ -n "$scan" ]; then
-    [ "$scan" = latest ] && scan="$(latest_scan)"; scan="${scan##*/}"
+    # 끝까지 계산된 둘러보기만 고른다(지금 찍는 중인 것은 아직 지도가 없다)
+    [ "$scan" = latest ] && scan="$($SSH "$SPARK_SSH" "cd $SPARK_SCANS && ls -t scan-*/map_v2.npz 2>/dev/null | head -1 | xargs -r dirname")"
+    [ -n "$scan" ] || scan="$(latest_scan)"
+    scan="${scan##*/}"; echo "  로봇 지도: $scan"
+    # 둘러보기가 끝나며 남긴 지도(map_v2.npz)가 있으면 그대로 쓴다: 다시 계산하지 않아 빠르고 모델 파일도 필요 없다
+    $SSH "$SPARK_SSH" "mkdir -p $SPARK_DIR/data/rebuild; [ -f $SPARK_DIR/data/rebuild/$scan.npz ] || cp $SPARK_SCANS/$scan/map_v2.npz $SPARK_DIR/data/rebuild/$scan.npz 2>/dev/null" || true
     $SSH "$SPARK_SSH" "[ -f $SPARK_DIR/data/rebuild/$scan.npz ]" || cmd_map "$scan" >/dev/null
     map="data/rebuild/$scan.npz"
   fi
