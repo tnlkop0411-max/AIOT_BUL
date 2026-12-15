@@ -110,7 +110,8 @@ export function reduceCell<S extends keyof CellTopicPayloads>(
     case 'task/proposal': {
       const p = payload as TaskProposal;
       if (prev.proposal && p.ts < prev.proposal.ts) return prev; // 위와 같은 경합
-      return { ...prev, proposal: p, snap: null };
+      // 코너 제안(실물 A·B·C)은 사람이 구역을 고른다. 서버가 순서대로 하나를 골라 보내도(joint, 구역 순찰) 화면의 구조물 방향·시점·글은 그대로 둔다
+      return { ...prev, proposal: p.joint && p.corners?.length ? { ...p, joint: undefined } : p, snap: null };
     }
     case 'task/snap':
       return { ...prev, snap: payload as TaskSnap };

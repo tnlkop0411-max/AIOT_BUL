@@ -52,6 +52,15 @@ describe('twin store', () => {
     expect(cell().progress).toBeNull();
   });
 
+  it('코너 제안에 서버가 고른 구역(joint)이 붙어도 화면은 사람이 고르는 흐름 그대로다', () => {
+    const joint = { id: 'A', candidates: ['A', 'B'] };
+    apply('task/proposal', { ts: 10, task_id: 'c1', path: [[0, 0], [1, 1]], joint, corners: [{ id: 'A', found: true, ready: true }] });
+    expect(cell().proposal?.joint).toBeUndefined();
+    expect(cell().proposal?.corners).toHaveLength(1);
+    apply('task/proposal', { ts: 20, task_id: 'd1', path: [[0, 0], [1, 1]], joint });
+    expect(cell().proposal?.joint?.id).toBe('A');
+  });
+
   it('이미 받은 것보다 오래된 작업 상태·제안은 버린다(구독 직후 예전 retained가 늦게 오는 경합)', () => {
     apply('task/state', { ts: 200, state: 'proposed', task_id: 't1' });
     apply('task/proposal', { ts: 200, task_id: 't1', path: [[0, 0], [2, 2]] });
